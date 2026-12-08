@@ -1,7 +1,9 @@
 package websocket
 
 import (
+	"FumiServer/internal/database"
 	"FumiServer/internal/models"
+	"context"
 	"encoding/json"
 	"log"
 	"time"
@@ -21,6 +23,7 @@ type Client struct {
 	send chan []byte
 }
 
+// Чтение входящих сообщений от клиента и сохранение в БД
 func (c *Client) ReadPump() {
 	defer func() {
 		c.hub.unregister <- c
@@ -32,19 +35,35 @@ func (c *Client) ReadPump() {
 		if err != nil {
 			break
 		}
+
 		var msg models.Message
 		if err := json.Unmarshal(message, &msg); err != nil {
 			continue
 		}
 		msg.SenderID = c.id
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+
+		if msg.ChatID == "" && msg.TargetID != "" {
+			chatID, err := database.GetOrCreateDirectChat(ctx, c.hub.db, c.id, msg.TargetID)
+			if err != nil {
+				cancel()
+				log.Printf("Failed to resolve direct chat: %v", err)
+				continue
+			}
+			msg.ChatID = chatID
+		}
+
+		err = database.SaveMessage(ctx, c.hub.db, &msg)
+		cancel()
+
 		c.hub.route <- msg
 	}
 }
 
+// Отправка сообщений клиенту и поддержание соединения через ping
 func (c *Client) WritePump() {
-
 	ticker := time.NewTicker(pingPeriod)
-
 	defer func() {
 		ticker.Stop()
 		c.conn.Close()
@@ -58,18 +77,13 @@ func (c *Client) WritePump() {
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-
-			err := c.conn.WriteMessage(websocket.TextMessage, message)
-			if err != nil {
-				log.Printf("Failed to send message")
+			if err := c.conn.WriteMessage(websocket.TextMessage, message); err != nil {
 				return
 			}
 
 		case <-ticker.C:
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			err := c.conn.WriteMessage(websocket.PingMessage, nil)
-			if err != nil {
-				log.Printf("Failed to ping")
+			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
 		}

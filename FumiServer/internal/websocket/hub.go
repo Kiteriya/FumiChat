@@ -4,6 +4,8 @@ import (
 	"FumiServer/internal/models"
 	"encoding/json"
 	"log"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Hub struct {
@@ -11,29 +13,32 @@ type Hub struct {
 	clients    map[string]*Client
 	register   chan *Client
 	unregister chan *Client
+	db         *pgxpool.Pool
 }
 
-func NewHub() *Hub {
+func NewHub(db *pgxpool.Pool) *Hub {
 	return &Hub{
 		route:      make(chan models.Message),
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		clients:    make(map[string]*Client),
+		db:         db,
 	}
 }
 
+// Основной цикл обработки подключений и маршрутизации сообщений
 func Run(h *Hub) {
 	for {
 		select {
 		case client := <-h.register:
 			h.clients[client.id] = client
-			log.Println("User connected")
+			log.Printf("User connected: %s", client.id)
 
 		case client := <-h.unregister:
 			if _, ok := h.clients[client.id]; ok {
 				delete(h.clients, client.id)
 				close(client.send)
-				log.Println("User disconnected")
+				log.Printf("User disconnected: %s", client.id)
 			}
 
 		case message := <-h.route:
@@ -44,13 +49,16 @@ func Run(h *Hub) {
 			}
 
 			targetClient, ok := h.clients[message.TargetID]
-			if ok != false {
-				log.Printf("Failed to find client: %v", ok)
+			if !ok {
 				continue
 			}
 
-			targetClient.send <- sendBytes
+			select {
+			case targetClient.send <- sendBytes:
+			default:
+				close(targetClient.send)
+				delete(h.clients, targetClient.id)
+			}
 		}
-
 	}
 }
