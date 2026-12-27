@@ -1,158 +1,233 @@
 ﻿import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../components"
+import "../styles"
 
 Rectangle {
     id: authRoot
-    color: "#181825"
+    color: Theme.bgBase
 
-    // Мягкий градиентный фон
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "#181825" }
-            GradientStop { position: 1.0; color: "#11111b" }
+    property string errorText: ""
+    property bool busy: false
+
+    property bool isRegistration: false
+
+    function check() {
+        const email = emailField.text.trim().toLowerCase()
+        if (isRegistration) {
+            if (firstNameField.text.trim() === "" || lastNameField.text.trim() === "")
+                return "Введіть ім'я та прізвище"
+            if (usernameField.text.trim().length < 3 || usernameField.text.trim().length > 32)
+                return "Логін має містити від 3 до 32 символів"
+            if (!/^[a-z0-9._-]+@nure\.ua$/.test(email))
+                return "Потрібна пошта, що закінчується на @nure.ua"
+            if (!/^[А-ЩЬЮЯІЇЄҐ]{2,12}-\d{2}-\d{1,2}$/.test(groupField.text.trim().toUpperCase()))
+                return "Номер групи українськими літерами, наприклад КІУКІ-24-2"
+            if (passwordField.text.length < 8)
+                return "Пароль має містити щонайменше 8 символів"
+        }
+        if (email === "" || passwordField.text === "")
+            return "Введіть пошту та пароль"
+        return ""
+    }
+
+    function submit() {
+        if (busy) return
+        errorText = check()
+        if (errorText !== "") return
+
+        busy = true
+        if (isRegistration) {
+            networkManager.registerUser({
+                first_name: firstNameField.text.trim(),
+                last_name: lastNameField.text.trim(),
+                username: usernameField.text.trim(),
+                email: emailField.text.trim(),
+                group: groupField.text.trim(),
+                password: passwordField.text
+            })
+        } else {
+            networkManager.loginUser(emailField.text.trim(), passwordField.text)
         }
     }
 
-    // Карточка формы
+    Connections {
+        target: networkManager
+        function onAuthError(message) {
+            authRoot.busy = false
+            authRoot.errorText = message
+        }
+    }
+
     Rectangle {
         anchors.centerIn: parent
         width: 360
-        height: cardColumn.implicitHeight + 50
-        radius: 20
-        color: "#1e1e2e"
-        border.color: "#313244"
+        height: cardColumn.implicitHeight + 56
+        radius: 14
+        color: Theme.bgSurface
+        border.color: Theme.border
         border.width: 1
 
         ColumnLayout {
             id: cardColumn
             anchors.fill: parent
-            anchors.margins: 30
-            spacing: 16
+            anchors.margins: 28
+            spacing: 0
 
-            // Иконка и Заголовок
-            ColumnLayout {
+            Rectangle {
                 Layout.alignment: Qt.AlignHCenter
-                spacing: 8
-
-                Rectangle {
-                    Layout.alignment: Qt.AlignHCenter
-                    width: 56; height: 56; radius: 18
-                    color: "#5865f2"
-                    Text { text: "💬"; font.pixelSize: 28; anchors.centerIn: parent }
-                }
+                width: 48; height: 48; radius: 12
+                color: Theme.mint
 
                 Text {
-                    text: "FumiChat"
-                    color: "#cdd6f4"
+                    anchors.centerIn: parent
+                    text: "F"
+                    color: Theme.textOnMint
                     font.pixelSize: 24
                     font.bold: true
-                    Layout.alignment: Qt.AlignHCenter
                 }
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 14
+                text: "FumiChat"
+                color: Theme.textPrimary
+                font.pixelSize: 22
+                font.bold: true
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 4
+                text: authRoot.isRegistration ? "Реєстрація студента" : "Вхід в акаунт"
+                color: Theme.textSecondary
+                font.pixelSize: 13
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 10
+                spacing: 10
+                visible: authRoot.isRegistration
+
+                AppTextField {
+                    id: firstNameField
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    placeholderText: "Ім'я"
+                    maximumLength: 50
+                }
+
+                AppTextField {
+                    id: lastNameField
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    placeholderText: "Прізвище"
+                    maximumLength: 50
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 10
+                spacing: 10
+                visible: authRoot.isRegistration
+
+                AppTextField {
+                    id: usernameField
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    placeholderText: "Логін"
+                    maximumLength: 32
+                }
+
+                AppTextField {
+                    id: groupField
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    placeholderText: "Номер групи"
+                    maximumLength: 20
+                }
+            }
+
+            AppTextField {
+                id: emailField
+                Layout.fillWidth: true
+                Layout.topMargin: authRoot.isRegistration ? 10 : 24
+                placeholderText: "Пошта @nure.ua"
+                onAccepted: passwordField.forceActiveFocus()
+            }
+
+            AppTextField {
+                id: passwordField
+                Layout.fillWidth: true
+                Layout.topMargin: 10
+                placeholderText: "Пароль"
+                echoMode: showPassLabel.shown ? TextInput.Normal : TextInput.Password
+                rightPadding: 66
+                onAccepted: authRoot.submit()
 
                 Text {
-                    text: "Добро пожаловать обратно!"
-                    color: "#a6adc8"
-                    font.pixelSize: 13
-                    Layout.alignment: Qt.AlignHCenter
+                    id: showPassLabel
+                    property bool shown: false
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: shown ? "Сховати" : "Показати"
+                    color: passHover.hovered ? Theme.mint : Theme.textSecondary
+                    font.pixelSize: 11
+
+                    HoverHandler { id: passHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: showPassLabel.shown = !showPassLabel.shown }
                 }
             }
 
-            Item { Layout.preferredHeight: 6 }
-
-            // Поля ввода
-            ColumnLayout {
+            Text {
                 Layout.fillWidth: true
-                spacing: 12
-
-                TextField {
-                    id: loginField
-                    placeholderText: "Имя пользователя"
-                    placeholderTextColor: "#6c7086"
-                    color: "#cdd6f4"
-                    selectByMouse: true
-                    Layout.fillWidth: true
-                    background: Rectangle {
-                        color: parent.activeFocus ? "#181825" : "#313244"
-                        radius: 10
-                        border.color: parent.activeFocus ? "#5865f2" : "transparent"
-                        border.width: 1
-                    }
-                }
-
-                TextField {
-                    id: passwordField
-                    placeholderText: "Пароль"
-                    placeholderTextColor: "#6c7086"
-                    echoMode: TextInput.Password
-                    color: "#cdd6f4"
-                    selectByMouse: true
-                    Layout.fillWidth: true
-                    background: Rectangle {
-                        color: parent.activeFocus ? "#181825" : "#313244"
-                        radius: 10
-                        border.color: parent.activeFocus ? "#5865f2" : "transparent"
-                        border.width: 1
-                    }
-                    onAccepted: loginBtn.clicked()
-                }
+                Layout.topMargin: 12
+                visible: authRoot.errorText !== ""
+                text: authRoot.errorText
+                textFormat: Text.PlainText
+                color: Theme.danger
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
             }
 
-            Item { Layout.preferredHeight: 6 }
-
-            // Кнопки действия
-            ColumnLayout {
+            AppButton {
+                id: loginBtn
                 Layout.fillWidth: true
+                Layout.topMargin: 22
+                implicitHeight: 42
+                text: authRoot.isRegistration ? "Зареєструватися" : "Увійти"
+                enabled: !authRoot.busy
+                onClicked: authRoot.submit()
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 12
                 spacing: 10
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+                Text { text: "або"; color: Theme.textMuted; font.pixelSize: 11 }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+            }
 
-                Button {
-                    id: loginBtn
-                    text: "Войти"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 42
-                    contentItem: Text {
-                        text: parent.text
-                        color: "#ffffff"
-                        font.bold: true
-                        font.pixelSize: 14
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        color: parent.hovered ? "#4752c4" : "#5865f2"
-                        radius: 10
-                    }
-                    onClicked: {
-                        if (loginField.text !== "" && passwordField.text !== "")
-                            networkManager.userLogin(loginField.text, passwordField.text)
-                    }
-                }
-
-                Button {
-                    text: "Создать аккаунт"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 42
-                    contentItem: Text {
-                        text: parent.text
-                        color: "#cdd6f4"
-                        font.bold: true
-                        font.pixelSize: 14
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        color: parent.hovered ? "#313244" : "transparent"
-                        radius: 10
-                        border.color: "#313244"
-                        border.width: 1
-                    }
-                    onClicked: {
-                        if (loginField.text !== "" && passwordField.text !== "")
-                            networkManager.userRegister(loginField.text, passwordField.text)
-                    }
+            AppButton {
+                Layout.fillWidth: true
+                Layout.topMargin: 12
+                implicitHeight: 42
+                kind: "secondary"
+                text: authRoot.isRegistration ? "У мене вже є акаунт" : "Створити акаунт"
+                enabled: !authRoot.busy
+                onClicked: {
+                    authRoot.isRegistration = !authRoot.isRegistration
+                    authRoot.errorText = ""
                 }
             }
         }
     }
+
+    Component.onCompleted: emailField.forceActiveFocus()
 }

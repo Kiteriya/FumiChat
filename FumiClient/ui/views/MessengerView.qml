@@ -1,97 +1,154 @@
-﻿import QtQuick
+import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
+import ".."
 import "../components"
 
 Item {
     id: messengerRoot
 
+    readonly property bool showingSearch: searchField.text.trim().length > 0
+
+    Timer {
+        id: searchDebounceTimer
+        interval: 300
+        onTriggered: networkManager.fetchUsers(searchField.text.trim())
+    }
+
+    Timer {
+        interval: 1000
+        running: !networkManager.isConnected
+        onTriggered: offlineBanner.visible = true
+    }
+
+    Rectangle {
+        id: offlineBanner
+        anchors.top: parent.top
+        width: parent.width
+        height: visible ? 28 : 0
+        visible: false
+        color: Theme.dangerBg
+
+        Text {
+            anchors.centerIn: parent
+            text: "Немає з'єднання"
+            color: Theme.danger
+            font.pixelSize: 12
+            font.bold: true
+        }
+    }
+
     RowLayout {
-        anchors.fill: parent
+        anchors.top: offlineBanner.bottom
+        anchors.bottom: parent.bottom
+        width: parent.width
         spacing: 0
 
-        // Боковое меню
         SideToolBar {
             Layout.fillHeight: true
-            onProfileClicked: profileOverlay.visible = true
-            onContactsClicked: console.log("Открыты контакты")
-            onSettingsClicked: console.log("Открыты настройки")
+            onProfileClicked: {
+                networkManager.loadProfile("")
+                profileOverlay.open()
+            }
+            onChatsClicked: {
+                searchField.clear()
+                networkManager.fetchChats()
+            }
+            onContactsClicked: friendsOverlay.open()
+            onSettingsClicked: settingsOverlay.open()
         }
 
-        // Область чатов
         SplitView {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            orientation: Qt.Horizontal
 
-            // Левая панель: Список диалогов / поиск
+            handle: Rectangle {
+                implicitWidth: 1
+                color: Theme.border
+            }
+
             Rectangle {
-                SplitView.preferredWidth: 290
-                SplitView.minimumWidth: 220
-                SplitView.maximumWidth: 400
-                color: "#1e1e2e"
+                SplitView.preferredWidth: 300
+                SplitView.minimumWidth: 240
+                SplitView.maximumWidth: 420
+                color: Theme.bgSurface
 
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 12
+                    spacing: 10
 
-                    // Поиск
-                    TextField {
+                    RowLayout {
                         Layout.fillWidth: true
-                        placeholderText: "Поиск пользователей..."
-                        placeholderTextColor: "#6c7086"
-                        color: "#cdd6f4"
-                        selectByMouse: true
+                        spacing: 8
 
-                        background: Rectangle {
-                            color: "#181825"
-                            radius: 10
-                            border.color: parent.activeFocus ? "#5865f2" : "#313244"
-                            border.width: 1
+                        AppTextField {
+                            id: searchField
+                            Layout.fillWidth: true
+                            placeholderText: "Пошук за логіном..."
+
+                            onTextChanged: {
+                                if (text.trim().length > 0) {
+                                    searchDebounceTimer.restart()
+                                } else {
+                                    searchDebounceTimer.stop()
+                                    networkManager.fetchChats()
+                                }
+                            }
                         }
 
-                        onTextEdited: networkManager.fetchUsers(text)
+                        IconButton {
+                            Layout.preferredWidth: 38
+                            Layout.preferredHeight: 38
+                            glyph: "+"
+                            glyphSize: 20
+                            cornerRadius: 10
+                            tip: "Створити групу"
+                            glyphColor: Theme.textOnMint
+                            glyphHoverColor: Theme.textOnMint
+                            baseColor: Theme.mint
+                            hoverColor: Theme.mintHover
+                            onClicked: createGroupDialog.open()
+                        }
                     }
 
-                    // Список пользователей
+                    Label {
+                        text: messengerRoot.showingSearch ? "Результати пошуку" : "Чати"
+                        color: Theme.textSecondary
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+
                     ListView {
                         id: usersListView
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
                         spacing: 6
-                        model: networkManager.users
+                        model: messengerRoot.showingSearch ? networkManager.searchResults : networkManager.chats
 
-                        delegate: ItemDelegate {
+                        delegate: Rectangle {
+                            readonly property bool isSelected: modelData.id === networkManager.activeChatId
                             width: ListView.view.width
                             height: 60
+                            radius: 12
+                            color: isSelected
+                                ? Theme.bgActive
+                                : (itemMouse.containsMouse ? Theme.bgHover : "transparent")
+                            border.color: isSelected ? Theme.borderStrong : "transparent"
+                            border.width: 1
 
-                            background: Rectangle {
-                                color: modelData.id === networkManager.activeTargetId
-                                    ? "#313244"
-                                    : (hoverHandler.hovered ? "#2b2d31" : "transparent")
-                                radius: 12
-                                Behavior on color { ColorAnimation { duration: 100 } }
-                                HoverHandler { id: hoverHandler }
-                            }
-
-                            contentItem: RowLayout {
+                            RowLayout {
                                 anchors.fill: parent
                                 anchors.margins: 8
                                 spacing: 12
 
-                                // Аватар
-                                Rectangle {
-                                    width: 40; height: 40; radius: 20
-                                    color: "#5865f2"
-                                    Text {
-                                        text: modelData.username ? modelData.username.substring(0, 1).toUpperCase() : "?"
-                                        color: "#ffffff"
-                                        font.bold: true
-                                        font.pixelSize: 16
-                                        anchors.centerIn: parent
-                                    }
+                                Avatar {
+                                    name: modelData.name || ""
+                                    url: modelData.avatar_url || ""
+                                    color: modelData.type === "group" ? Theme.mintMuted : Theme.mint
+                                    textColor: modelData.type === "group" ? Theme.mintSoft : Theme.textOnMint
                                 }
 
                                 ColumnLayout {
@@ -99,67 +156,222 @@ Item {
                                     spacing: 2
 
                                     RowLayout {
+                                        Layout.fillWidth: true
+
                                         Text {
-                                            text: modelData.username
-                                            color: "#cdd6f4"
+                                            text: modelData.name || ""
+                                            textFormat: Text.PlainText
+                                            color: Theme.textPrimary
                                             font.bold: true
                                             font.pixelSize: 14
                                             Layout.fillWidth: true
                                             elide: Text.ElideRight
                                         }
 
-                                        // Время последнего сообщения
                                         Text {
-                                            text: modelData.lastMessageTime ? modelData.lastMessageTime : ""
-                                            color: "#a6adc8"
+                                            text: modelData.lastMessageTime || ""
+                                            color: Theme.textMuted
                                             font.pixelSize: 11
                                         }
                                     }
 
                                     RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
                                         Text {
-                                            text: modelData.lastMessage ? modelData.lastMessage : "Нажмите, чтобы открыть чат"
-                                            color: "#a6adc8"
+                                            text: modelData.lastMessage || (messengerRoot.showingSearch ? "@" + modelData.username : "Немає повідомлень")
+                                            textFormat: Text.PlainText
+                                            color: Theme.textSecondary
                                             font.pixelSize: 12
                                             Layout.fillWidth: true
                                             elide: Text.ElideRight
                                         }
 
-                                        // Бейдж непрочитанных сообщений
                                         Rectangle {
-                                            width: 20; height: 20; radius: 10
-                                            color: "#f38ba8"
-                                            visible: modelData.unreadCount && modelData.unreadCount > 0
-                                            Text {
-                                                text: modelData.unreadCount ? modelData.unreadCount : ""
-                                                color: "#11111b"
-                                                font.pixelSize: 11
-                                                font.bold: true
-                                                anchors.centerIn: parent
-                                            }
+                                            visible: modelData.has_unread === true
+                                            width: 10
+                                            height: 10
+                                            radius: 5
+                                            color: Theme.mint
                                         }
                                     }
                                 }
                             }
 
-                            onClicked: networkManager.selectUser(modelData.id, modelData.username)
+                            MouseArea {
+                                id: itemMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    const targetName = modelData.name || ""
+                                    const chatType = modelData.type || "direct"
+                                    if (messengerRoot.showingSearch) {
+                                        networkManager.loadProfile(modelData.id)
+                                        profileOverlay.open()
+                                    } else {
+                                        networkManager.selectChat(modelData.id, targetName, chatType)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Правая панель: Чат
             ChatArea {
                 SplitView.fillWidth: true
-                contactName: networkManager.activeTargetName !== "" ? networkManager.activeTargetName : "Выберите чат"
-                onMessageSent: (text) => networkManager.sendMessage(text)
+                SplitView.fillHeight: true
+                onMembersClicked: groupMembersDialog.open()
             }
         }
     }
 
-    // Оверлей профиля
     ProfileView {
         id: profileOverlay
         anchors.fill: parent
+    }
+
+    FriendsView {
+        id: friendsOverlay
+        anchors.fill: parent
+    }
+
+    CreateGroupDialog {
+        id: createGroupDialog
+        anchors.fill: parent
+    }
+
+    SettingsView {
+        id: settingsOverlay
+        anchors.fill: parent
+    }
+
+    GroupMembersDialog {
+        id: groupMembersDialog
+        anchors.fill: parent
+    }
+
+    Rectangle {
+        id: notificationToast
+        width: Math.min(Math.max(toastContent.implicitWidth + 28, 220), 360)
+        implicitHeight: toastContent.implicitHeight + 20
+        radius: 12
+        color: Theme.bgElevated
+        border.color: Theme.mint
+        border.width: 1
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 20
+        visible: opacity > 0
+        opacity: 0.0
+        z: 90
+
+        property string toastType: "friend"
+        property string targetChatId: ""
+        property string targetChatName: ""
+        property string targetChatType: "direct"
+
+        Behavior on opacity { NumberAnimation { duration: 200 } }
+
+        ColumnLayout {
+            id: toastContent
+            anchors.fill: parent
+            anchors.margins: 10
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 2
+
+            Text {
+                id: toastTitleLabel
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.mintSoft
+                font.pixelSize: 13
+                font.bold: true
+                elide: Text.ElideRight
+            }
+
+            Text {
+                id: toastPreviewLabel
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.textPrimary
+                font.pixelSize: 12
+                elide: Text.ElideRight
+                visible: text.length > 0
+            }
+        }
+
+        TapHandler {
+            onTapped: {
+                notificationToast.opacity = 0.0
+                toastHideTimer.stop()
+                if (notificationToast.toastType === "message" && notificationToast.targetChatId !== "") {
+                    networkManager.selectChat(
+                        notificationToast.targetChatId,
+                        notificationToast.targetChatName,
+                        notificationToast.targetChatType
+                    )
+                } else if (notificationToast.toastType === "friend") {
+                    friendsOverlay.open()
+                }
+            }
+        }
+
+        Timer {
+            id: toastHideTimer
+            interval: 4000
+            onTriggered: notificationToast.opacity = 0.0
+        }
+    }
+
+    Connections {
+        target: networkManager
+
+        function onFriendNotificationReceived(username, action) {
+            notificationToast.toastType = "friend"
+            notificationToast.targetChatId = ""
+            notificationToast.targetChatName = ""
+            notificationToast.targetChatType = "direct"
+
+            toastTitleLabel.text = action === "accepted" ? "Заявку прийнято" : "Нова заявка в друзі"
+            toastPreviewLabel.text = action === "accepted"
+                ? (username + " прийняв(ла) вашу заявку")
+                : ("Від користувача " + username)
+
+            notificationToast.opacity = 1.0
+            toastHideTimer.restart()
+        }
+
+        function onConnectionChanged() {
+            if (networkManager.isConnected) offlineBanner.visible = false
+        }
+
+        function onOperationFailed(error) {
+            notificationToast.toastType = "error"
+            toastTitleLabel.text = "Помилка"
+            toastPreviewLabel.text = error
+            notificationToast.opacity = 1.0
+            toastHideTimer.restart()
+        }
+
+        function onMessageNotificationReceived(chatId, chatName, chatType, senderName, previewText) {
+            if (chatId === networkManager.activeChatId) return
+
+            notificationToast.toastType = "message"
+            notificationToast.targetChatId = chatId
+            notificationToast.targetChatName = chatName
+            notificationToast.targetChatType = chatType
+
+            toastTitleLabel.text = (chatType === "group")
+                ? (chatName + " • " + senderName)
+                : chatName
+            toastPreviewLabel.text = previewText
+
+            notificationToast.opacity = 1.0
+            toastHideTimer.restart()
+        }
     }
 }

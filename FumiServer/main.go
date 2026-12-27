@@ -2,57 +2,49 @@ package main
 
 import (
 	"FumiServer/internal/database"
+	"FumiServer/internal/logHandler"
 	"FumiServer/internal/rest"
-	ws "FumiServer/internal/websocket"
+	"FumiServer/internal/websocket"
 	"context"
-	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/joho/godotenv"
 )
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Printf("Failed to load .env file: %v", err)
+	_ = godotenv.Load()
+
+	secret := os.Getenv("JWT_SECRET")
+	if len(secret) < 32 {
+		logHandler.Critical("JWT_SECRET має містити щонайменше 32 символи", "", nil)
+		os.Exit(1)
+	}
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "80"
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := database.InitDatabase(ctx); err != nil {
-		log.Fatalf("Database init failed: %v", err)
+		logHandler.Critical("Не вдалося підготувати базу даних", "", err)
+		os.Exit(1)
 	}
 	defer database.DB.Close()
 
-	hub := ws.NewHub(database.DB)
-	go ws.Run(hub)
+	hub := websocket.NewHub(database.DB)
+	go hub.Run()
 
-	http.HandleFunc("/FumiServer/ws", func(w http.ResponseWriter, r *http.Request) {
-		ws.ConnectionHandler(hub, w, r)
-	})
-	http.HandleFunc("/FumiServer/register", func(w http.ResponseWriter, r *http.Request) {
-		rest.RegisterHandler(database.DB, w, r)
-	})
-	http.HandleFunc("/FumiServer/login", func(w http.ResponseWriter, r *http.Request) {
-		rest.LoginHandler(database.DB, w, r)
-	})
-	http.HandleFunc("/FumiServer/users", func(w http.ResponseWriter, r *http.Request) {
-		rest.GetUsersHandler(database.DB, w, r)
-	})
-	http.HandleFunc("/FumiServer/messages", func(w http.ResponseWriter, r *http.Request) {
-		rest.GetMessagesHandler(database.DB, w, r)
-	})
-	http.HandleFunc("/FumiServer/profile", func(w http.ResponseWriter, r *http.Request) {
-		rest.GetProfileHandler(database.DB, w, r)
-	})
-	http.HandleFunc("/FumiServer/friends/add", func(w http.ResponseWriter, r *http.Request) {
-		rest.AddFriendHandler(database.DB, w, r)
-	})
-	http.HandleFunc("/FumiServer/friends", func(w http.ResponseWriter, r *http.Request) {
-		rest.GetFriendsHandler(database.DB, w, r)
-	})
+	srv := rest.NewServer(database.DB, hub, []byte(secret))
+	srv.RegisterRoutes()
 
-	log.Println("Server is running on :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	logHandler.Info("Сервер запущено на порту "+port, "")
+	if err := http.ListenAndServe(":"+port, nil); err != nil {
+		logHandler.Critical("Сервер зупинився", "", err)
+		os.Exit(1)
+	}
 }

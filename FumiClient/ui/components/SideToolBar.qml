@@ -1,95 +1,128 @@
 ﻿import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import ".."
 
 Rectangle {
-    id: root
-    implicitWidth: 68
-    color: "#11111b"
+    id: toolBarRoot
+    width: 64
+    color: Theme.bgBase
 
     signal profileClicked()
+    signal chatsClicked()
     signal contactsClicked()
     signal settingsClicked()
 
-    property string activeTab: "chats" // "chats", "contacts", "profile"
+    Rectangle {
+        anchors.right: parent.right
+        width: 1
+        height: parent.height
+        color: Theme.border
+    }
 
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: 12
         anchors.bottomMargin: 12
-        spacing: 12
+        spacing: 10
 
-        // Иконка Главного Лого / Чатов
-        ToolTabButton {
-            iconText: "💬"
-            tooltipText: "Чаты"
-            isActive: root.activeTab === "chats"
-            onClicked: {
-                root.activeTab = "chats"
+        Button {
+            id: profileNavBtn
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 44
+            ToolTip.visible: hovered
+            ToolTip.text: "Профіль (" + (networkManager.myName || networkManager.username) + ")"
+
+            horizontalPadding: 0
+            verticalPadding: 0
+
+            contentItem: Avatar {
+                size: 44
+                name: networkManager.myName || networkManager.username
+                url: networkManager.myAvatarUrl
+                color: profileNavBtn.hovered ? Theme.mintHover : Theme.mint
+                textColor: Theme.textOnMint
             }
+
+            background: null
+
+            onClicked: toolBarRoot.profileClicked()
         }
 
-        // Иконка Друзья
-        ToolTabButton {
-            iconText: "👥"
-            tooltipText: "Друзья"
-            isActive: root.activeTab === "contacts"
-            onClicked: {
-                root.activeTab = "contacts"
-                networkManager.fetchFriends()
-                root.contactsClicked()
-            }
+        Rectangle {
+            Layout.alignment: Qt.AlignHCenter
+            width: 32
+            height: 2
+            radius: 1
+            color: Theme.border
         }
 
-        // Иконка Профиль
-        ToolTabButton {
-            iconText: "👤"
-            tooltipText: "Мой Профиль"
-            isActive: root.activeTab === "profile"
-            onClicked: {
-                networkManager.fetchProfile("")
-                root.profileClicked()
+        IconButton {
+            id: chatsNavBtn
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 44
+            glyph: "Ч"
+            glyphSize: 16
+            cornerRadius: 12
+            tip: "Чати"
+            glyphColor: Theme.textPrimary
+            baseColor: Theme.bgElevated
+            borderColor: Theme.border
+            onClicked: toolBarRoot.chatsClicked()
+        }
+
+        IconButton {
+            id: friendsNavBtn
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 44
+            glyph: "Д"
+            glyphSize: 16
+            cornerRadius: 12
+            tip: "Друзі"
+            glyphColor: Theme.textPrimary
+            baseColor: Theme.bgElevated
+            borderColor: Theme.border
+            onClicked: toolBarRoot.contactsClicked()
+
+            Rectangle {
+                implicitWidth: Math.max(18, badgeText.implicitWidth + 8)
+                height: 18
+                radius: 9
+                color: Theme.mint
+                border.color: Theme.bgBase
+                border.width: 2
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: -2
+                anchors.rightMargin: -2
+                visible: networkManager.incomingRequestsCount > 0
+
+                Text {
+                    id: badgeText
+                    anchors.centerIn: parent
+                    text: networkManager.incomingRequestsCount > 99 ? "99+" : networkManager.incomingRequestsCount
+                    color: Theme.textOnMint
+                    font.pixelSize: 10
+                    font.bold: true
+                }
             }
         }
 
         Item { Layout.fillHeight: true }
 
-        // Иконка Настройки
-        ToolTabButton {
-            iconText: "⚙"
-            tooltipText: "Настройки"
-            onClicked: root.settingsClicked()
+        IconButton {
+            id: settingsNavBtn
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 44
+            glyph: "Н"
+            glyphSize: 16
+            cornerRadius: 12
+            tip: "Налаштування"
+            onClicked: toolBarRoot.settingsClicked()
         }
-    }
-
-    // Кастомный компонент кнопки для бокового меню
-    component ToolTabButton : Rectangle {
-        id: btn
-        property string iconText: ""
-        property string tooltipText: ""
-        property bool isActive: false
-        signal clicked()
-
-        Layout.alignment: Qt.AlignHCenter
-        width: 48
-        height: 48
-        radius: isActive || hoverHandler.hovered ? 16 : 24
-        color: isActive ? "#5865f2" : (hoverHandler.hovered ? "#313244" : "#1e1e2e")
-
-        Behavior on radius { NumberAnimation { duration: 150 } }
-        Behavior on color { ColorAnimation { duration: 150 } }
-
-        Text {
-            anchors.centerIn: parent
-            text: btn.iconText
-            font.pixelSize: 20
-        }
-
-        ToolTip.visible: hoverHandler.hovered
-        ToolTip.text: btn.tooltipText
-        ToolTip.delay: 300
-
-        HoverHandler { id: hoverHandler }
-        TapHandler { onTapped: btn.clicked() }
     }
 }

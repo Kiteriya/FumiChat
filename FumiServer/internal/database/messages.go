@@ -1,10 +1,9 @@
-﻿package database
+package database
 
 import (
 	"FumiServer/internal/models"
 	"context"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,43 +12,74 @@ import (
 )
 
 var (
-	ErrNotChatMember = errors.New("user is not a member of this chat")
-	ErrSameUserChat  = errors.New("cannot create direct chat with yourself")
+	ErrNotChatMember = errors.New("користувач не є учасником цього чату")
+	ErrSameUserChat  = errors.New("не можна створити чат із самим собою")
+	ErrUserNotFound  = errors.New("користувача не знайдено")
 )
 
-// Сохранение сообщения с проверкой участия отправителя в чате
+const messagesPageSize = 50
+
 func SaveMessage(ctx context.Context, db *pgxpool.Pool, msg *models.Message) error {
-	msgID, err := uuid.NewV7()
+	isMember, err := IsChatMember(ctx, db, msg.ChatID, msg.SenderID)
+	if err != nil {
+		return err
+	}
+	if !isMember {
+		return ErrNotChatMember
+	}
+
+	msg.SenderName, err = GetUserName(ctx, db, msg.SenderID)
+	if err != nil {
+		return err
+	}
+
+	messageID, err := uuid.NewV7()
 	if err != nil {
 		return err
 	}
 
 	const query = `
-		INSERT INTO messages (id, chat_id, sender_id, payload)
-		SELECT $1, $2, $3, $4
-		WHERE EXISTS (
-			SELECT 1 FROM chat_members
-			WHERE chat_id = $2 AND user_id = $3
-		)
+		INSERT INTO messages (id, chat_id, sender_id, payload, client_msg_id)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''))
 		RETURNING created_at;
 	`
-
 	var createdAt time.Time
-	err = db.QueryRow(ctx, query, msgID, msg.ChatID, msg.SenderID, msg.Payload).Scan(&createdAt)
+	err = db.QueryRow(ctx, query, messageID, msg.ChatID, msg.SenderID, msg.Payload, msg.ClientMsgID).Scan(&createdAt)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotChatMember
-		}
-		log.Printf("Failed to save message: %v", err)
 		return err
 	}
 
-	msg.ID = msgID.String()
+	msg.ID = messageID.String()
 	msg.Timestamp = createdAt.UnixMilli()
 	return nil
 }
 
-// Поиск или создание личного чата между двумя пользователями
+func FindMessageByClientID(ctx context.Context, db *pgxpool.Pool, msg *models.Message) (bool, error) {
+	const query = `
+		SELECT id, created_at FROM messages
+		WHERE sender_id = $1 AND client_msg_id = $2;
+	`
+
+	var createdAt time.Time
+	err := db.QueryRow(ctx, query, msg.SenderID, msg.ClientMsgID).Scan(&msg.ID, &createdAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	msg.Timestamp = createdAt.UnixMilli()
+	return true, nil
+}
+
+func directKey(a, b string) string {
+	if a > b {
+		a, b = b, a
+	}
+	return a + ":" + b
+}
+
 func GetOrCreateDirectChat(ctx context.Context, db *pgxpool.Pool, userA, userB string) (string, error) {
 	if userA == userB {
 		return "", ErrSameUserChat
@@ -61,28 +91,13 @@ func GetOrCreateDirectChat(ctx context.Context, db *pgxpool.Pool, userA, userB s
 	}
 	defer tx.Rollback(ctx)
 
-	lockKey := userA + ":" + userB
-	if userA > userB {
-		lockKey = userB + ":" + userA
-	}
+	key := directKey(userA, userB)
+	const findQuery = `SELECT id FROM chats WHERE direct_key = $1;`
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, lockKey); err != nil {
-		return "", err
-	}
-
-	const findQuery = `
-		SELECT c.id
-		FROM chats c
-		JOIN chat_members cm1 ON c.id = cm1.chat_id AND cm1.user_id = $1
-		JOIN chat_members cm2 ON c.id = cm2.chat_id AND cm2.user_id = $2
-		WHERE c.type = 'direct'
-		LIMIT 1;
-	`
-
-	var existingChatID uuid.UUID
-	err = tx.QueryRow(ctx, findQuery, userA, userB).Scan(&existingChatID)
+	var existingChatID string
+	err = tx.QueryRow(ctx, findQuery, key).Scan(&existingChatID)
 	if err == nil {
-		return existingChatID.String(), nil
+		return existingChatID, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
@@ -93,8 +108,20 @@ func GetOrCreateDirectChat(ctx context.Context, db *pgxpool.Pool, userA, userB s
 		return "", err
 	}
 
-	if _, err := tx.Exec(ctx, `INSERT INTO chats (id, type) VALUES ($1, 'direct')`, newChatID); err != nil {
+	const insertChatQuery = `
+		INSERT INTO chats (id, type, name, direct_key)
+		VALUES ($1, 'direct', '', $2)
+		ON CONFLICT (direct_key) DO NOTHING;
+	`
+	tag, err := tx.Exec(ctx, insertChatQuery, newChatID, key)
+	if err != nil {
 		return "", err
+	}
+	if tag.RowsAffected() == 0 {
+		if err := tx.QueryRow(ctx, findQuery, key).Scan(&existingChatID); err != nil {
+			return "", err
+		}
+		return existingChatID, nil
 	}
 
 	const insertMembersQuery = `
@@ -102,6 +129,9 @@ func GetOrCreateDirectChat(ctx context.Context, db *pgxpool.Pool, userA, userB s
 		VALUES ($1, $2), ($1, $3);
 	`
 	if _, err := tx.Exec(ctx, insertMembersQuery, newChatID, userA, userB); err != nil {
+		if isPgError(err, foreignKeyViolation) {
+			return "", ErrUserNotFound
+		}
 		return "", err
 	}
 
@@ -112,69 +142,54 @@ func GetOrCreateDirectChat(ctx context.Context, db *pgxpool.Pool, userA, userB s
 	return newChatID.String(), nil
 }
 
-func GetMessagesByCursor(ctx context.Context, db *pgxpool.Pool, chatID string, beforeID string, limit int) ([]models.Message, error) {
-	// Если beforeID пустой, в SQL передается NULL через nullable UUID
-	var beforeUUID *uuid.UUID
+func GetMessages(ctx context.Context, db *pgxpool.Pool, chatID, beforeID string) ([]models.Message, error) {
+	var rows pgx.Rows
+	var err error
 	if beforeID != "" {
-		parsed, err := uuid.Parse(beforeID)
+		const queryBefore = `
+			SELECT m.id, m.chat_id, m.sender_id, ` + displayName + `, m.payload, m.created_at, COALESCE(m.client_msg_id, '')
+			FROM messages m
+			JOIN users u ON m.sender_id = u.id
+			WHERE m.chat_id = $1 AND m.id < $2
+			ORDER BY m.id DESC
+			LIMIT $3;
+		`
+		rows, err = db.Query(ctx, queryBefore, chatID, beforeID, messagesPageSize)
 		if err != nil {
 			return nil, err
 		}
-		beforeUUID = &parsed
-	}
-
-	chatUUID, err := uuid.Parse(chatID)
-	if err != nil {
-		return nil, err
-	}
-
-	const query = `
-		SELECT id, chat_id, sender_id, payload, created_at FROM (
-			SELECT id, chat_id, sender_id, payload, created_at
-			FROM messages
-			WHERE chat_id = $1
-			  AND ($2::uuid IS NULL OR id < $2::uuid)
-			ORDER BY id DESC
-			LIMIT $3
-		) sub
-		ORDER BY id ASC;
-	`
-
-	rows, err := db.Query(ctx, query, chatUUID, beforeUUID, limit)
-	if err != nil {
-		log.Printf("Failed to query messages by cursor: %v", err)
-		return nil, err
+	} else {
+		const queryLatest = `
+			SELECT m.id, m.chat_id, m.sender_id, ` + displayName + `, m.payload, m.created_at, COALESCE(m.client_msg_id, '')
+			FROM messages m
+			JOIN users u ON m.sender_id = u.id
+			WHERE m.chat_id = $1
+			ORDER BY m.id DESC
+			LIMIT $2;
+		`
+		rows, err = db.Query(ctx, queryLatest, chatID, messagesPageSize)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer rows.Close()
 
-	// Гарантируем инициализацию не-nil среза для отдачи [] в JSON
 	messages := make([]models.Message, 0)
-
 	for rows.Next() {
-		var (
-			id, cID, sID uuid.UUID
-			payload      string
-			createdAt    time.Time
-		)
-
-		if err := rows.Scan(&id, &cID, &sID, &payload, &createdAt); err != nil {
-			log.Printf("Failed to scan message row: %v", err)
+		msg := models.Message{Type: "chat"}
+		var createdAt time.Time
+		if err := rows.Scan(&msg.ID, &msg.ChatID, &msg.SenderID, &msg.SenderName, &msg.Payload, &createdAt, &msg.ClientMsgID); err != nil {
 			return nil, err
 		}
-
-		messages = append(messages, models.Message{
-			ID:        id.String(),
-			Type:      "direct_message",
-			ChatID:    cID.String(),
-			SenderID:  sID.String(),
-			Payload:   payload,
-			Timestamp: createdAt.UnixMilli(),
-		})
+		msg.Timestamp = createdAt.UnixMilli()
+		messages = append(messages, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
-	if err := rows.Err(); err != nil {
-		log.Printf("Rows iteration error in messages query: %v", err)
-		return nil, err
+	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+		messages[i], messages[j] = messages[j], messages[i]
 	}
 
 	return messages, nil

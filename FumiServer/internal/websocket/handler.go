@@ -1,10 +1,8 @@
 package websocket
 
 import (
-	"FumiServer/internal/helper"
+	"FumiServer/internal/logHandler"
 	"net/http"
-	"os"
-	"strings"
 
 	"github.com/gorilla/websocket"
 )
@@ -17,30 +15,15 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-// Авторизация и апгрейд HTTP-соединения до WebSocket
-func ConnectionHandler(h *Hub, w http.ResponseWriter, r *http.Request) {
-	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" {
-		http.Error(w, "Missing token", http.StatusUnauthorized)
-		return
-	}
-
-	tokenString := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-	secretKey := os.Getenv("JWT_SECRET")
-
-	ok, userId := helper.ValidateToken(tokenString, []byte(secretKey))
-	if !ok {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
+func ConnectionHandler(h *Hub, w http.ResponseWriter, r *http.Request, userID string) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
+		logHandler.Warning("Не вдалося відкрити з'єднання WebSocket", userID, err)
 		return
 	}
 
 	client := &Client{
-		id:   userId,
+		id:   userID,
 		hub:  h,
 		conn: conn,
 		send: make(chan []byte, 256),

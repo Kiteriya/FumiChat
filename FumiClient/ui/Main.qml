@@ -1,6 +1,7 @@
-﻿import QtQuick
+import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "styles"
 
 ApplicationWindow {
     id: mainWindow
@@ -10,6 +11,7 @@ ApplicationWindow {
     minimumWidth: 800
     visible: true
     title: "FumiChat"
+    color: Theme.bgBase
     flags: Qt.Window | Qt.FramelessWindowHint
 
     ColumnLayout {
@@ -22,6 +24,7 @@ ApplicationWindow {
         }
 
         Loader {
+            id: pageLoader
             Layout.fillWidth: true
             Layout.fillHeight: true
             source: networkManager.isAuthenticated ? "views/MessengerView.qml" : "views/AuthView.qml"

@@ -1,11 +1,13 @@
 ﻿#include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickStyle>
 
+#include "networkManager/networkFactory.h"
 #include "networkManager/networkManager.h"
 
 int main(int argc, char* argv[]) {
-    QCoreApplication::addLibraryPath("D:/Programming/Qt/6.12.0/mingw_64/plugins");
+    QCoreApplication::addLibraryPath(QStringLiteral(FUMI_QT_PLUGIN_DIR));
     QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName("Fumi");
 
@@ -15,8 +17,13 @@ int main(int argc, char* argv[]) {
     }
     QCoreApplication::setApplicationName(appName);
 
+    QQuickStyle::setStyle("Basic");
+
+    NetworkFactory networkFactory;
     QQmlApplicationEngine engine;
-    auto *networkManager = new NetworkManager(&app);
+    engine.setNetworkAccessManagerFactory(&networkFactory);
+    const QString serverUrl = qEnvironmentVariable("FUMI_SERVER_URL", "https://badland-humble-freckles.ngrok-free.dev/FumiServer/");
+    auto *networkManager = new NetworkManager(serverUrl, &app);
     engine.rootContext()->setContextProperty("networkManager", networkManager);
 
     engine.loadFromModule("FumiClient", "Main");
@@ -25,19 +32,3 @@ int main(int argc, char* argv[]) {
 
     return app.exec();
 }
-
-/*int main(int argc, char* argv[]) {
-    QGuiApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("Fumi");
-    QCoreApplication::setApplicationName("FumiClient");
-
-    QQmlApplicationEngine engine;
-    auto *networkManager = new NetworkManager(&app);
-    engine.rootContext()->setContextProperty("networkManager", networkManager);
-
-    engine.loadFromModule("FumiClient", "Main");
-    if (engine.rootObjects().isEmpty())
-        return -1;
-
-    return app.exec();
-}*/

@@ -1,2 +1,6 @@
 *.env
 *.sqlite
+*.zip
+cmake-build-*/
+FumiServer/uploads/
+*.log

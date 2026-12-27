@@ -1,131 +1,275 @@
 ﻿import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
+import "../components"
+import "../styles"
 
-Rectangle {
-    id: overlayRoot
-    anchors.fill: parent
-    color: "#aa11111b" // Полупрозрачный затемненный фон
-    visible: false
-    opacity: visible ? 1.0 : 0.0
+ModalOverlay {
+    id: profileOverlay
+    title: isEditing ? "Редагування профілю" : "Профіль"
+    cardWidth: 440
 
-    Behavior on opacity { NumberAnimation { duration: 200 } }
+    property bool isEditing: false
+    property string statusMessage: ""
+    property bool statusIsError: false
 
-    property var profileData: networkManager.currentProfile
+    readonly property var profile: networkManager.currentProfile || ({})
+    readonly property string profileId: profile.id || ""
+    readonly property string profileName: profile.name || ""
+    readonly property string profileUsername: profile.username || ""
+    readonly property string profileBio: profile.bio || ""
+    readonly property string profileAvatarUrl: profile.avatar_url || ""
+    readonly property string friendStatus: profile.friend_status || "none"
+    readonly property bool isOwnProfile: profileId === networkManager.currentUserId
 
-    // Закрытие при клике по затемненному фону
-    TapHandler {
-        onTapped: overlayRoot.visible = false
+    onClosed: {
+        isEditing = false
+        statusMessage = ""
     }
 
-    // Диалоговое окно профиля
-    Rectangle {
-        id: profileCard
-        anchors.centerIn: parent
-        width: 360
-        height: profileColumn.implicitHeight + 40
-        radius: 20
-        color: "#1e1e2e"
-        border.color: "#313244"
-        border.width: 1
+    function startEditing() {
+        bioEdit.text = profileBio
+        statusMessage = ""
+        statusIsError = false
+        isEditing = true
+    }
 
-        // Блокируем проброс кликов сквозь карточку
-        TapHandler {}
+    Connections {
+        target: networkManager
+        function onProfileSaved(message) {
+            profileOverlay.isEditing = false
+            profileOverlay.statusMessage = message
+            profileOverlay.statusIsError = false
+            clearStatusTimer.restart()
+        }
+        function onAvatarSaved(message) {
+            profileOverlay.statusMessage = message
+            profileOverlay.statusIsError = false
+            clearStatusTimer.restart()
+        }
+        function onProfileSaveError(error) {
+            profileOverlay.statusMessage = error
+            profileOverlay.statusIsError = true
+        }
+    }
+
+    FileDialog {
+        id: avatarDialog
+        title: "Виберіть аватар"
+        nameFilters: ["Зображення (*.png *.jpg *.jpeg)"]
+        onAccepted: {
+            profileOverlay.statusMessage = ""
+            networkManager.uploadAvatar(selectedFile)
+        }
+    }
+
+    Timer {
+        id: clearStatusTimer
+        interval: 3000
+        onTriggered: {
+            if (!profileOverlay.statusIsError) {
+                profileOverlay.statusMessage = ""
+            }
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 14
+
+        Avatar {
+            size: 56
+            name: profileOverlay.profileName
+            url: profileOverlay.profileAvatarUrl
+            color: Theme.mint
+            textColor: Theme.textOnMint
+        }
 
         ColumnLayout {
-            id: profileColumn
-            anchors.fill: parent
-            anchors.margins: 24
-            spacing: 14
+            Layout.fillWidth: true
+            spacing: 2
 
-            // Кнопка закрытия
-            RowLayout {
-                Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
-                Rectangle {
-                    width: 28; height: 28; radius: 14
-                    color: closeTap.hovered ? "#313244" : "transparent"
-                    Text { text: "✕"; color: "#a6adc8"; anchors.centerIn: parent }
-                    HoverHandler { id: closeTap }
-                    TapHandler { onTapped: overlayRoot.visible = false }
-                }
-            }
-
-            // Аватар пользователя
-            Rectangle {
-                Layout.alignment: Qt.AlignHCenter
-                width: 80; height: 80; radius: 40
-                color: "#5865f2"
-
-                Text {
-                    anchors.centerIn: parent
-                    text: profileData && profileData.username ? profileData.username.substring(0, 1).toUpperCase() : "?"
-                    color: "#ffffff"
-                    font.pixelSize: 34
-                    font.bold: true
-                }
-            }
-
-            // Имя пользователя
             Text {
-                Layout.alignment: Qt.AlignHCenter
-                text: profileData ? (profileData.username || "Пользователь") : ""
-                color: "#cdd6f4"
-                font.pixelSize: 20
+                text: profileOverlay.profileName || "Користувач"
+                textFormat: Text.PlainText
+                color: Theme.textPrimary
+                font.pixelSize: 17
                 font.bold: true
+                elide: Text.ElideRight
+                Layout.fillWidth: true
             }
 
-            // Описание (Bio)
             Text {
-                Layout.alignment: Qt.AlignHCenter
-                Layout.fillWidth: true
-                text: profileData && profileData.bio ? profileData.bio : "Пользователь пока не добавил описание."
-                color: "#a6adc8"
-                font.pixelSize: 13
+                text: "@" + profileOverlay.profileUsername
+                    + (profileOverlay.profile.group ? " • " + profileOverlay.profile.group : "")
+                    + (profileOverlay.profile.email ? "\n" + profileOverlay.profile.email : "")
+                textFormat: Text.PlainText
+                color: Theme.textSecondary
+                font.pixelSize: 12
+            }
+        }
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 10
+        visible: !profileOverlay.isEditing
+
+        Text {
+            text: "Про себе"
+            color: Theme.textSecondary
+            font.pixelSize: 12
+            font.bold: true
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: Math.max(54, bioReadText.implicitHeight + 20)
+            radius: 10
+            color: Theme.bgElevated
+            border.color: Theme.border
+            border.width: 1
+
+            Text {
+                id: bioReadText
+                anchors.fill: parent
+                anchors.margins: 10
+                text: profileOverlay.profileBio || "Інформація не вказана"
+                textFormat: Text.PlainText
+                color: profileOverlay.profileBio ? Theme.textPrimary : Theme.textMuted
+                font.pixelSize: 14
                 wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignHCenter
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            spacing: 10
+
+            AppButton {
+                text: "Редагувати"
+                visible: profileOverlay.isOwnProfile
+                Layout.fillWidth: true
+                onClicked: profileOverlay.startEditing()
             }
 
-            Item { Layout.preferredHeight: 8 }
-
-            // Динамическая кнопка взаимодействия
-            Button {
-                id: actionBtn
+            AppButton {
+                text: "Написати"
+                visible: !profileOverlay.isOwnProfile
                 Layout.fillWidth: true
-                Layout.preferredHeight: 40
-                visible: profileData && profileData.id !== undefined
+                onClicked: {
+                    networkManager.selectUser(profileOverlay.profileId, profileOverlay.profileName)
+                    profileOverlay.close()
+                }
+            }
 
+            AppButton {
                 text: {
-                    if (!profileData) return ""
-                    switch (profileData.friend_status) {
-                        case "accepted":          return "В друзьях ✓"
-                        case "pending_sent":      return "Заявка отправлена"
-                        case "pending_received":  return "Принять заявку"
-                        default:                  return "Добавить в друзья"
+                    switch (profileOverlay.friendStatus) {
+                        case "accepted":         return "У друзях"
+                        case "pending_sent":     return "Заявку надіслано"
+                        case "pending_received": return "Прийняти заявку"
+                        default:                 return "Додати в друзі"
                     }
                 }
+                kind: "secondary"
+                visible: !profileOverlay.isOwnProfile
+                enabled: profileOverlay.friendStatus === "none" || profileOverlay.friendStatus === "pending_received"
+                Layout.fillWidth: true
+                onClicked: networkManager.addFriend(profileOverlay.profileId)
+            }
+        }
+    }
 
-                enabled: profileData && (profileData.friend_status === "none" || profileData.friend_status === "pending_received")
+    ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 10
+        visible: profileOverlay.isEditing
 
-                contentItem: Text {
-                    text: parent.text
-                    color: "#ffffff"
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
+        RowLayout {
+            Layout.fillWidth: true
+
+            Text {
+                text: "Про себе"
+                color: Theme.textSecondary
+                font.pixelSize: 12
+                font.bold: true
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: bioEdit.text.length + " / 255"
+                color: bioEdit.text.length > 255 ? Theme.danger : Theme.textMuted
+                font.pixelSize: 11
+            }
+        }
+
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 96
+
+            TextArea {
+                id: bioEdit
+                placeholderText: "Розкажіть про себе..."
+                placeholderTextColor: Theme.textMuted
+                color: Theme.textPrimary
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
 
                 background: Rectangle {
-                    color: actionBtn.enabled ? (actionBtn.hovered ? "#4752c4" : "#5865f2") : "#313244"
+                    color: Theme.bgElevated
                     radius: 10
-                }
-
-                onClicked: {
-                    if (profileData && profileData.id) {
-                        networkManager.addFriend(profileData.id)
-                    }
+                    border.color: bioEdit.text.length > 255
+                        ? Theme.danger
+                        : (bioEdit.activeFocus ? Theme.mint : Theme.border)
+                    border.width: 1
                 }
             }
         }
+
+        AppButton {
+            text: "Змінити аватар (PNG або JPG, до 3 МБ)"
+            kind: "secondary"
+            Layout.fillWidth: true
+            onClicked: avatarDialog.open()
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            spacing: 10
+
+            AppButton {
+                text: "Скасувати"
+                kind: "secondary"
+                Layout.fillWidth: true
+                onClicked: {
+                    profileOverlay.isEditing = false
+                    profileOverlay.statusMessage = ""
+                }
+            }
+
+            AppButton {
+                text: "Зберегти"
+                enabled: bioEdit.text.length <= 255
+                Layout.fillWidth: true
+                onClicked: {
+                    profileOverlay.statusMessage = ""
+                    networkManager.updateProfile(bioEdit.text)
+                }
+            }
+        }
+    }
+
+    Text {
+        Layout.fillWidth: true
+        text: profileOverlay.statusMessage
+        textFormat: Text.PlainText
+        color: profileOverlay.statusIsError ? Theme.danger : Theme.mintSoft
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+        visible: profileOverlay.statusMessage.length > 0
     }
 }

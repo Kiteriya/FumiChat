@@ -1,25 +1,26 @@
-﻿import QtQuick
+import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import ".."
 
 Rectangle {
     id: root
-    color: "#181825"
+    color: Theme.bgBase
 
-    property string contactName: "Выберите чат"
-    signal messageSent(string text)
+    signal membersClicked()
+
+    readonly property bool hasActiveChat: networkManager.activeChatId !== ""
+    readonly property bool isGroup: networkManager.activeChatType === "group"
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        visible: root.hasActiveChat
 
-        // Шапка чата
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
-            color: "#1e1e2e"
-            border.color: "#313244"
-            border.width: 1
+            Layout.preferredHeight: 60
+            color: Theme.bgSurface
 
             RowLayout {
                 anchors.fill: parent
@@ -27,168 +28,214 @@ Rectangle {
                 anchors.rightMargin: 16
                 spacing: 12
 
-                Rectangle {
-                    width: 36; height: 36; radius: 18
-                    color: "#313244"
-                    Text {
-                        text: root.contactName !== "" ? root.contactName.substring(0, 1).toUpperCase() : "?"
-                        color: "#cdd6f4"
-                        font.bold: true
-                        anchors.centerIn: parent
-                    }
+                Avatar {
+                    size: 38
+                    name: networkManager.activeChatName
+                    url: networkManager.activeChatAvatar
+                    color: root.isGroup ? Theme.mintMuted : Theme.mint
+                    textColor: root.isGroup ? Theme.mintSoft : Theme.textOnMint
                 }
 
                 ColumnLayout {
+                    Layout.fillWidth: true
                     spacing: 2
+
                     Text {
-                        text: root.contactName
-                        color: "#cdd6f4"
-                        font.bold: true
+                        text: networkManager.activeChatName || ""
+                        textFormat: Text.PlainText
+                        color: Theme.textPrimary
                         font.pixelSize: 15
+                        font.bold: true
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
                     }
+
                     Text {
-                        text: "в сети"
-                        color: "#a6e3a1"
+                        text: "Груповий чат"
+                        color: Theme.mintSoft
                         font.pixelSize: 11
+                        visible: root.isGroup
                     }
                 }
 
-                Item { Layout.fillWidth: true }
+                AppButton {
+                    text: "Учасники"
+                    kind: "secondary"
+                    implicitHeight: 32
+                    visible: root.isGroup
+                    onClicked: root.membersClicked()
+                }
+            }
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Theme.border
             }
         }
 
-        // Лента сообщений
         ListView {
-            id: messageList
+            id: messagesListView
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.margins: 16
             clip: true
-            spacing: 10
+            spacing: 8
+            header: Item { height: 12 }
+            footer: Item { height: 12 }
+            leftMargin: 16
+            rightMargin: 16
             model: networkManager.messageModel
 
-            onContentYChanged: {
-                if (atYBeginning && count > 0 && networkManager.hasMoreHistory && !networkManager.isLoadingHistory) {
-                    networkManager.loadOlderMessages()
+            section.property: "dateText"
+            section.delegate: Item {
+                width: messagesListView.width - 32
+                height: 34
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: dateLabel.implicitWidth + 20
+                    height: 22
+                    radius: 11
+                    color: Theme.bgElevated
+
+                    Text {
+                        id: dateLabel
+                        anchors.centerIn: parent
+                        text: section
+                        color: Theme.textSecondary
+                        font.pixelSize: 11
+                    }
                 }
             }
 
-            header: Item {
-                width: messageList.width
-                height: networkManager.hasMoreHistory ? 40 : 0
-                visible: networkManager.hasMoreHistory && messageList.count > 0
+            property bool followTail: true
 
-                Button {
-                    anchors.centerIn: parent
-                    text: networkManager.isLoadingHistory ? "Загрузка..." : "Загрузить ранние сообщения"
-                    enabled: !networkManager.isLoadingHistory
-                    onClicked: networkManager.loadOlderMessages()
+            onMovementEnded: {
+                followTail = atYEnd
+                if (atYBeginning) networkManager.loadOlderMessages()
+            }
+            onCountChanged: if (followTail) Qt.callLater(positionViewAtEnd)
+
+            Connections {
+                target: networkManager.messageModel
+                function onModelReset() {
+                    messagesListView.followTail = true
+                    Qt.callLater(messagesListView.positionViewAtEnd)
+                }
+                function onRowsInserted(parent, first, last) {
+                    if (first === 0 && !messagesListView.followTail)
+                        Qt.callLater(messagesListView.positionViewAtIndex, last + 1, ListView.Beginning)
                 }
             }
 
             delegate: Item {
-                width: messageList.width
-                height: bubble.height + 4
+                width: messagesListView.width - 32
+                height: bubbleRect.height
 
                 Rectangle {
-                    id: bubble
-                    width: Math.min(msgText.implicitWidth + timeText.implicitWidth + 36, messageList.width * 0.65)
-                    height: Math.max(msgText.implicitHeight + 18, 38)
+                    id: bubbleRect
+                    width: Math.min(bubbleContent.implicitWidth + 24, parent.width * 0.72)
+                    height: bubbleContent.implicitHeight + 16
                     radius: 14
-                    color: model.isMine ? "#5865f2" : "#2b2d31"
+                    color: model.isMine ? Theme.mint : Theme.bgElevated
+                    border.color: model.isMine ? "transparent" : Theme.border
+                    border.width: model.isMine ? 0 : 1
                     anchors.right: model.isMine ? parent.right : undefined
                     anchors.left: model.isMine ? undefined : parent.left
 
-                    RowLayout {
+                    ColumnLayout {
+                        id: bubbleContent
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 8
+                        anchors.margins: 8
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 3
 
                         Text {
-                            id: msgText
-                            text: model.payload
-                            color: "#ffffff"
+                            text: model.senderName || ""
+                            textFormat: Text.PlainText
+                            color: Theme.mintSoft
+                            font.pixelSize: 11
+                            font.bold: true
+                            visible: root.isGroup && !model.isMine && text.length > 0
+                        }
+
+                        Text {
+                            text: model.text || ""
+                            textFormat: Text.PlainText
+                            color: model.isMine ? Theme.textOnMint : Theme.textPrimary
                             font.pixelSize: 14
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
                         }
 
-                        // Время отправки (например, 14:32)
                         Text {
-                            id: timeText
-                            text: {
-                                var date = new Date(model.timestamp)
-                                return Qt.formatDateTime(date, "hh:mm")
-                            }
-                            color: model.isMine ? "#b5bac1" : "#a6adc8"
+                            readonly property string stateMark: model.status === 1
+                                ? " • надсилається"
+                                : (model.status === 2 ? " • не надіслано" : "")
+                            text: (model.formattedTime || "") + stateMark
+                            color: model.isMine ? Theme.textOnMint : Theme.textMuted
+                            opacity: model.isMine ? 0.75 : 1.0
                             font.pixelSize: 10
-                            Layout.alignment: Qt.AlignBottom
+                            Layout.alignment: Qt.AlignRight
                         }
                     }
                 }
             }
         }
 
-        Connections {
-            target: networkManager
-            function onActiveChatChanged() {
-                Qt.callLater(() => messageList.positionViewAtEnd())
-            }
-        }
-
-        // Поле ввода сообщения
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 64
-            color: "#1e1e2e"
+            Layout.preferredHeight: 62
+            color: Theme.bgSurface
+
+            Rectangle {
+                anchors.top: parent.top
+                width: parent.width
+                height: 1
+                color: Theme.border
+            }
 
             RowLayout {
                 anchors.fill: parent
-                anchors.margins: 12
+                anchors.margins: 10
                 spacing: 10
 
-                TextField {
-                    id: inputField
-                    placeholderText: "Напишите сообщение..."
-                    placeholderTextColor: "#6c7086"
-                    color: "#cdd6f4"
-                    selectByMouse: true
+                AppTextField {
+                    id: messageInput
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    placeholderText: "Напишіть повідомлення..."
+                    fieldRadius: 12
+                    font.pixelSize: 14
+                    maximumLength: 4096
 
-                    background: Rectangle {
-                        color: "#181825"
-                        radius: 12
-                        border.color: parent.activeFocus ? "#5865f2" : "#313244"
-                        border.width: 1
-                    }
-
-                    onAccepted: sendBtn.clicked()
+                    Keys.onReturnPressed: sendBtn.triggerSend()
+                    Keys.onEnterPressed: sendBtn.triggerSend()
                 }
 
-                Button {
+                IconButton {
                     id: sendBtn
                     Layout.preferredWidth: 44
                     Layout.fillHeight: true
+                    glyph: ">"
+                    glyphSize: 18
+                    cornerRadius: 12
+                    glyphColor: Theme.textOnMint
+                    glyphHoverColor: Theme.textOnMint
+                    baseColor: Theme.mint
+                    hoverColor: Theme.mintHover
 
-                    contentItem: Text {
-                        text: "➔"
-                        color: "#ffffff"
-                        font.pixelSize: 16
-                        anchors.centerIn: parent
+                    function triggerSend() {
+                        const txt = messageInput.text.trim()
+                        if (txt.length === 0) return
+                        messagesListView.followTail = true
+                        networkManager.sendMessage(txt)
+                        messageInput.clear()
                     }
 
-                    background: Rectangle {
-                        color: sendBtn.hovered ? "#4752c4" : "#5865f2"
-                        radius: 12
-                    }
-
-                    onClicked: {
-                        if (inputField.text.trim() !== "") {
-                            networkManager.sendMessage(inputField.text)
-                            inputField.clear()
-                        }
-                    }
+                    onClicked: triggerSend()
                 }
             }
         }

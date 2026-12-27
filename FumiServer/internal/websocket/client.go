@@ -1,19 +1,23 @@
 package websocket
 
 import (
-	"FumiServer/internal/database"
+	"FumiServer/internal/logHandler"
 	"FumiServer/internal/models"
-	"context"
 	"encoding/json"
-	"log"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
 const (
-	writeWait  = 10 * time.Second
-	pingPeriod = 54 * time.Second
+	writeWait      = 10 * time.Second
+	pingPeriod     = 54 * time.Second
+	pongWait       = 60 * time.Second
+	maxMessageSize = 32 * 1024
+	maxPayloadLen  = 4096
 )
 
 type Client struct {
@@ -23,45 +27,60 @@ type Client struct {
 	send chan []byte
 }
 
-// Чтение входящих сообщений от клиента и сохранение в БД
 func (c *Client) ReadPump() {
 	defer func() {
 		c.hub.unregister <- c
 		c.conn.Close()
 	}()
 
+	c.conn.SetReadLimit(maxMessageSize)
+	c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	c.conn.SetPongHandler(func(string) error {
+		c.conn.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
+
 	for {
-		_, message, err := c.conn.ReadMessage()
+		_, rawBytes, err := c.conn.ReadMessage()
 		if err != nil {
 			break
 		}
 
 		var msg models.Message
-		if err := json.Unmarshal(message, &msg); err != nil {
+		if err := json.Unmarshal(rawBytes, &msg); err != nil {
+			logHandler.Warning("Неправильний JSON у WebSocket", c.id, err)
 			continue
 		}
-		msg.SenderID = c.id
 
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-
-		if msg.ChatID == "" && msg.TargetID != "" {
-			chatID, err := database.GetOrCreateDirectChat(ctx, c.hub.db, c.id, msg.TargetID)
-			if err != nil {
-				cancel()
-				log.Printf("Failed to resolve direct chat: %v", err)
-				continue
-			}
-			msg.ChatID = chatID
+		if msg.Type != "chat" && msg.Type != "read_receipt" {
+			continue
 		}
 
-		err = database.SaveMessage(ctx, c.hub.db, &msg)
-		cancel()
+		chatID, err := uuid.Parse(msg.ChatID)
+		if err != nil {
+			continue
+		}
+		msg.ChatID = chatID.String()
+		msg.SenderID = c.id
 
-		c.hub.route <- msg
+		if msg.Type == "read_receipt" {
+			c.hub.incoming <- msg
+			continue
+		}
+
+		msg.Payload = strings.TrimSpace(msg.Payload)
+		if msg.Payload == "" {
+			continue
+		}
+		if utf8.RuneCountInString(msg.Payload) > maxPayloadLen {
+			c.hub.rejectMessage(msg)
+			continue
+		}
+
+		c.hub.incoming <- msg
 	}
 }
 
-// Отправка сообщений клиенту и поддержание соединения через ping
 func (c *Client) WritePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
